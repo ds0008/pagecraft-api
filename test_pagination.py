@@ -44,6 +44,53 @@ class TestPagination(unittest.TestCase):
         with self.assertRaises(ValueError):
             paginate_and_sort(SAMPLE, sort_dir="sideways")
 
+    def test_page_uses_capped_limit_and_filtered_total(self):
+        result = paginate_and_sort(
+            SAMPLE, page=2, limit=50, max_limit=1, max_offset=1,
+            filters=[("score", "gte", 60)], allowed_filter_fields=["score"],
+            sort_by="score", allowed_sort_fields=["score"], fields=["id"],
+        )
+        self.assertEqual(result["items"], [{"id": 2}])
+        self.assertEqual(result["meta"], {
+            "total": 2, "limit": 1, "cursor": 1, "next_cursor": None,
+            "has_more": False, "current_page": 2, "total_pages": 2,
+        })
+
+    def test_partial_and_empty_pages(self):
+        for items, page, pages, expected in (
+            (SAMPLE, 2, 2, SAMPLE[2:]), (SAMPLE, 3, 2, []), ([], 1, 0, []),
+        ):
+            result = paginate_and_sort(items, page=page, limit=2)
+            self.assertEqual(result["items"], expected)
+            self.assertEqual(result["meta"]["current_page"], page)
+            self.assertEqual(result["meta"]["total_pages"], pages)
+        self.assertNotIn("current_page", paginate_and_sort(SAMPLE)["meta"])
+
+    def test_invalid_page_options(self):
+        for options in ({"page": 0}, {"page": True}, {"page": 1.5}, {"max_limit": 0},
+                        {"max_offset": -1}, {"max_offset": False}, {"max_offset": 1.5},
+                        {"page": 2, "cursor": 1}, {"page": 2, "cursor_secret": b"test"}):
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                paginate_and_sort(SAMPLE, **options)
+
+    def test_offset_boundary_and_next_cursor(self):
+        first = paginate_and_sort(SAMPLE, max_offset=1, limit=1)
+        self.assertEqual(first["meta"]["next_cursor"], 1)
+        second = paginate_and_sort(SAMPLE, cursor=1, max_offset=1, limit=1)
+        self.assertTrue(second["meta"]["has_more"])
+        self.assertIsNone(second["meta"]["next_cursor"])
+        self.assertEqual(paginate_and_sort(SAMPLE, max_offset=0)["items"], SAMPLE)
+
+    def test_deep_requests_rejected_before_iteration(self):
+        def records():
+            self.fail("read input before checking offset")
+            yield {}
+
+        token = paginate_and_sort(SAMPLE, cursor_secret=b"test", limit=2)["meta"]["next_cursor"]
+        for options in ({"cursor": 2}, {"page": 2}, {"cursor": token, "cursor_secret": b"test"}):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, "max_offset=1"):
+                paginate_and_sort(records(), max_offset=1, limit=2, **options)
+
 
 if __name__ == "__main__":
     unittest.main()

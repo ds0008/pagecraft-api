@@ -49,6 +49,8 @@ def paginate_and_sort(
     *,
     limit: int = DEFAULT_LIMIT,
     cursor: int | str = 0,
+    page: int | None = None,
+    max_offset: int | None = None,
     cursor_secret: bytes | None = None,
     sort_keys: Sequence[tuple[str, str]] | None = None,
     tie_breaker: str | None = None,
@@ -64,7 +66,17 @@ def paginate_and_sort(
     """Sort and paginate a list of dict records with strict bounds and allowlisting."""
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise ValueError("limit must be a positive integer")
+    if type(max_limit) is not int or max_limit < 1:
+        raise ValueError("max_limit must be a positive integer")
     limit = min(limit, max_limit)
+    if max_offset is not None and (type(max_offset) is not int or max_offset < 0):
+        raise ValueError("max_offset must be a non-negative integer")
+    if page is not None:
+        if type(page) is not int or page < 1:
+            raise ValueError("page must be a positive integer")
+        if type(cursor) is not int or cursor != 0 or cursor_secret is not None:
+            raise ValueError("page cannot be combined with a cursor or cursor_secret")
+        cursor = (page - 1) * limit
 
     if sort_keys is not None and sort_by is not None:
         raise ValueError("Choose sort_keys or sort_by")
@@ -83,7 +95,6 @@ def paginate_and_sort(
         order.append([field, direction.lower()])
 
     filters = list(filters)
-    records = filter_items(items, filters, allowed_filter_fields=allowed_filter_fields)
     # Bind the cursor to the query without embedding filter values in the token.
     if cursor_secret and filters:
         query = json.dumps(filters, sort_keys=True).encode()
@@ -116,6 +127,10 @@ def paginate_and_sort(
     if type(cursor) is not int or cursor < 0:
         raise ValueError("cursor must be a non-negative integer")
 
+    if max_offset is not None and cursor > max_offset:
+        raise ValueError(f"Offset {cursor} exceeds max_offset={max_offset}")
+
+    records = filter_items(items, filters, allowed_filter_fields=allowed_filter_fields)
     # Stable sorts from least to most significant allow mixed directions.
     for field, direction in reversed(order):
         records.sort(
@@ -132,24 +147,27 @@ def paginate_and_sort(
             raise ValueError("Unknown projection field")
 
     total = len(records)
-    page = records[cursor : cursor + limit]
+    rows = records[cursor : cursor + limit]
     if fields is not None:
-        page = [{key: row[key] for key in fields if key in row} for row in page]
-    next_index = cursor + len(page)
+        rows = [{key: row[key] for key in fields if key in row} for row in rows]
+    next_index = cursor + len(rows)
     has_more = next_index < total
+    next_cursor = None
+    if has_more and (max_offset is None or next_index <= max_offset):
+        next_cursor = encode(next_index) if cursor_secret else next_index
 
-    return {
-        "items": page,
-        "meta": {
-            "total": total,
-            "limit": limit,
-            "cursor": encode(cursor) if cursor_secret else cursor,
-            "next_cursor": (
-                (encode(next_index) if cursor_secret else next_index) if has_more else None
-            ),
-            "has_more": has_more,
-        },
+    meta = {
+        "total": total,
+        "limit": limit,
+        "cursor": encode(cursor) if cursor_secret else cursor,
+        "next_cursor": next_cursor,
+        "has_more": has_more,
     }
+    if page is not None:
+        meta["current_page"] = page
+        meta["total_pages"] = (total + limit - 1) // limit
+    return {"items": rows, "meta": meta}
+
 
 def canonical_page(page):
     """Use these bytes for the response body when issuing a strong ETag."""

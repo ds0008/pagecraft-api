@@ -6,6 +6,21 @@ DS Project 2 - Public repository with tracked engineering issues.
 
 `pagination.py` provides `paginate_and_sort` with bounded page limits, cursor pagination, and allowlisted sorting.
 
+### Numbered pages and offset limits
+
+`paginate_and_sort(items, page=2, limit=25, max_offset=1000)` starts at
+offset 25. The offset uses the limit after applying `max_limit`. Supply a
+positive integer page without a nonzero cursor or a signing secret.
+Numbered responses add `current_page` and `total_pages` to `meta`. The
+total counts filtered results, with zero pages for an empty result.
+A page past the end returns no items and keeps the requested page number.
+
+The optional `max_offset` is an inclusive, nonnegative starting offset.
+It applies to numbered pages and both integer and signed cursors. Larger
+offsets raise `ValueError` before reading the records. If more records
+exist beyond the allowed next offset, `has_more` stays true but
+`next_cursor` is `None`. By default there is no offset cap.
+
 ## Run Tests
 
 ```bash
